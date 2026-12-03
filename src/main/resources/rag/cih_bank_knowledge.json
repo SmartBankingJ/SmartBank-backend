@@ -1,0 +1,98 @@
+[
+  {
+    "id": "cih-compte-cheque",
+    "title": "Compte Chèque et Ouverture de Compte — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/comptes",
+    "category": "ACCOUNTS",
+    "keywords": ["compte", "ouvrir", "ouverture", "chèque", "courant", "rib", "cin", "justificatif", "account", "open", "checking", "حساب", "فتح حساب", "جاري"],
+    "content": "CIH Bank propose des comptes chèques pour les particuliers résidents et les MRE (Marocains Résidant à l'Étranger). L'ouverture de compte peut être initiée en agence ou via les canaux digitaux CIH selon l'offre. Pièces généralement demandées pour un particulier : pièce d'identité valide (CIN ou carte de séjour/passeport) et justificatif de domicile ou de situation selon le profil. Les frais de tenue de compte et conditions tarifaires exactes dépendent du pack souscrit et du guide tarifaire officiel en vigueur."
+  },
+  {
+    "id": "cih-code-30",
+    "title": "Offre Code 30 (Jeunes 18-30 ans) — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/offres-packages/code-30",
+    "category": "ACCOUNTS",
+    "keywords": ["code 30", "code30", "jeune", "jeunes", "18", "30", "gratuit", "étudiant", "young", "youth", "شباب", "حساب مجاني"],
+    "content": "L'offre Code 30 de CIH Bank est destinée aux jeunes âgés de 18 à 30 ans. Elle comprend un compte bancaire avec gestion digitale via CIH Mobile et CIH Online ainsi qu'une carte bancaire dédiée. Les modalités d'éligibilité (âge 18-30 ans, justificatif d'identité) et les éventuels frais associés aux services optionnels ou opérations spécifiques doivent être vérifiés dans la brochure tarifaire officielle de CIH Bank."
+  },
+  {
+    "id": "cih-code-18",
+    "title": "Offre Code 18 (Mineurs 12-18 ans) — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/offres-packages/code-18",
+    "category": "ACCOUNTS",
+    "keywords": ["code 18", "code18", "mineur", "ado", "12", "18", "parent", "tuteur", "minor", "teen", "قاصر"],
+    "content": "L'offre Code 18 de CIH Bank s'adresse aux jeunes de 12 à 18 ans sous l'autorisation et la supervision du représentant légal (parent ou tuteur). Elle permet l'accès à un compte et à une carte prépayée/de retrait encadrée pour initier les jeunes à la gestion budgétaire. Les plafonds personnalisables et conditions d'ouverture nécessitent la présence et les justificatifs du tuteur légal."
+  },
+  {
+    "id": "cih-sayidati",
+    "title": "Offre Sayidati (Femmes) — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/offres-packages/sayidati",
+    "category": "ACCOUNTS",
+    "keywords": ["sayidati", "femme", "femmes", "women", "النساء", "سيدتي"],
+    "content": "Sayidati est une offre packagée de CIH Bank dédiée aux femmes, incluant un compte chèque, des services de banque à distance (CIH Mobile / CIH Online) et des avantages partenaires ou d'assurance selon la formule choisie. Les tarifs détaillés et conditions d'adhésion sont précisés dans les conditions générales de l'offre en agence."
+  },
+  {
+    "id": "cih-epargne",
+    "title": "Compte sur Carnet et Épargne — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/epargne",
+    "category": "SAVINGS",
+    "keywords": ["épargne", "carnet", "livret", "rémunération", "intérêt", "savings", "account", "interest", "ادخار", "توفير", "فوائد"],
+    "content": "Le Compte sur Carnet de CIH Bank permet de placer son épargne tout en conservant la disponibilité des fonds. La rémunération (taux d'intérêt créditeur) est fixée périodiquement selon la réglementation bancaire marocaine (Bank Al-Maghrib) et les barèmes en vigueur. Aucun taux chiffré fixe ne peut être garanti sans consulter le barème officiel actualisé."
+  },
+  {
+    "id": "cih-cartes",
+    "title": "Cartes Bancaires (Visa, Mastercard, E-Shopping, Prépayées) — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/cartes",
+    "category": "CARDS",
+    "keywords": ["carte", "cartes", "visa", "mastercard", "e-shopping", "dotation", "plafond", "retrait", "paiement", "opposition", "card", "credit card", "debit", "fees", "limit", "بطاقة", "سحب", "أداء", "سقف"],
+    "content": "Les cartes bancaires (débit, internationales, prépayées E-Shopping, autorisation systématique) disposent chacune de plafonds distincts : un plafond de retrait journalier/hebdomadaire aux guichets (DAB), un plafond de paiement par carte chez les commerçants (TPE) et en ligne au Maroc, ainsi qu'un plafond spécifique pour les paiements internationaux dans le cadre de la dotation e-commerce (jusqu'à 15 000 MAD/an pour les particuliers selon la réglementation de l'Office des Changes) et de la dotation touristique. Le plafond exact de votre carte dépend de la formule souscrite (carte classique, Gold, Platinum ou prépayée) et peut être consulté ou ajusté depuis votre espace SmartBanking ou avec votre conseiller. En cas de perte ou de vol, vous pouvez faire opposition immédiatement."
+  },
+  {
+    "id": "cih-credit-immobilier",
+    "title": "Crédit Immobilier — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/credits/credit-immobilier",
+    "category": "LOANS",
+    "keywords": ["crédit", "immobilier", "maison", "appartement", "logement", "prêt", "financement", "durée", "taux", "mortgage", "home loan", "house", "قرض عقاري", "سكن", "منزل", "قرض"],
+    "content": "Historiquement spécialisé dans le financement de l'habitat, CIH Bank propose des crédits immobiliers pour l'acquisition de logements neufs ou anciens, la construction ou l'aménagement. L'éligibilité repose sur l'étude du dossier (revenus stables, capacité d'endettement, apport personnel éventuel et garanties hypothécaires). Les taux d'intérêt (fixes ou variables), frais de dossier, assurances et durées maximales dépendent du profil de l'emprunteur et du barème en vigueur au moment de la demande."
+  },
+  {
+    "id": "cih-credit-consommation",
+    "title": "Crédit à la Consommation — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/credits/credit-consommation",
+    "category": "LOANS",
+    "keywords": ["crédit", "consommation", "personnel", "auto", "voiture", "prêt", "financer", "personal loan", "consumer loan", "car loan", "قرض شخصي", "قرض استهلاكي", "سيارة"],
+    "content": "CIH Bank propose des crédits à la consommation pour financer des projets personnels, l'équipement ou l'achat d'un véhicule. L'octroi est soumis à l'analyse de solvabilité, aux justificatifs de revenus (bulletins de paie, relevés bancaires, attestation de travail) et au respect du taux d'endettement réglementaire. Les taux effectifs globaux (TEG) et plafonds sont communiqués sur simulation personnalisée en agence ou en ligne."
+  },
+  {
+    "id": "cih-digital-mobile",
+    "title": "CIH Mobile et CIH Online (Banque à Distance) — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/banque-a-distance",
+    "category": "DIGITAL",
+    "keywords": ["cih mobile", "cih online", "application", "virement", "transfert", "facture", "mot de passe", "rib", "releve", "mobile app", "transfer", "wire", "bill", "تطبيق", "تحويل", "فاتورة"],
+    "content": "CIH Mobile (iOS/Android) et CIH Online permettent aux clients de consulter leurs soldes et relevés, télécharger leur RIB, effectuer des virements nationaux ou instantanés, payer des factures et recharges, gérer les plafonds de cartes ou activer/désactiver le paiement sans contact et e-commerce. Pour des raisons de sécurité, les opérations sensibles requièrent une authentification forte (OTP / code de validation)."
+  },
+  {
+    "id": "cih-virements-changes",
+    "title": "Virements et Opérations à l'International — CIH Bank",
+    "url": "https://www.cihbank.ma/particuliers/services-bancaires/virements",
+    "category": "TRANSFERS",
+    "keywords": ["virement", "virements", "swift", "iban", "étranger", "international", "devise", "commission", "délai", "transfer", "wire", "abroad", "swift", "تحويل بنكي", "الخارج"],
+    "content": "CIH Bank permet les virements internes entre comptes CIH, les virements vers d'autres banques au Maroc (y compris les virements instantanés selon les plafonds réglementaires) et les transferts internationaux via le réseau SWIFT conformément à la réglementation de l'Office des Changes. Les délais de traitement et commissions (frais d'émission, frais de change) varient selon la nature du virement et sont détaillés dans le guide des conditions tarifaires."
+  },
+  {
+    "id": "cih-mre",
+    "title": "Offre MRE (Marocains Résidant à l'Étranger) — CIH Bank",
+    "url": "https://www.cihbank.ma/mre",
+    "category": "MRE",
+    "keywords": ["mre", "étranger", "dirham convertible", "résidant", "marocains du monde", "abroad", "expatriate", "مغاربة العالم"],
+    "content": "CIH Bank propose des comptes en dirhams ou en dirhams convertibles et des solutions de transfert et de financement immobilier dédiées aux Marocains Résidant à l'Étranger (MRE). L'ouverture et la gestion peuvent s'appuyer sur les canaux digitaux et les agences dédiées."
+  },
+  {
+    "id": "smartbanking-assistant-scope",
+    "title": "Périmètre de l'assistant académique SmartBanking",
+    "url": "https://www.cihbank.ma",
+    "category": "GENERAL",
+    "keywords": ["smartbanking", "assistant", "chatbot", "aide", "service", "information", "cih", "banque", "bank", "help", "مساعدة", "بنك"],
+    "content": "SmartBanking est un assistant bancaire académique conçu pour informer les utilisateurs sur les produits et services bancaires à partir de la documentation publique de CIH Bank. SmartBanking n'est pas l'application officielle de CIH Bank, ne remplace pas un conseiller humain et n'effectue aucune opération bancaire réelle (aucun virement réel, aucune ouverture de compte réelle, aucun accès aux données personnelles d'autres clients)."
+  }
+]

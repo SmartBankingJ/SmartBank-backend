@@ -16,7 +16,7 @@ if (-not $JavaHome -or -not (Test-Path -LiteralPath (Join-Path $JavaHome 'bin\ja
 if (-not $JavaHome) { throw 'Un JDK 17 ou superieur est necessaire.' }
 $env:JAVA_HOME = $JavaHome
 $env:Path = (Join-Path $JavaHome 'bin') + ';' + $env:Path
-foreach ($name in @('SMARTBANK_DB_URL','SMARTBANK_DB_USER','SMARTBANK_DB_PASSWORD','SMARTBANK_DEMO_PASSWORD','SMARTBANK_RECOVERY_OUTBOX','SMARTBANK_RECOVERY_MODE','SMARTBANK_SMTP_HOST','SMARTBANK_SMTP_PORT','SMARTBANK_SMTP_USER','SMARTBANK_SMTP_PASSWORD','SMARTBANK_SMTP_FROM','SMARTBANK_SMTP_SECURITY')) {
+foreach ($name in @('SMARTBANK_DB_URL','SMARTBANK_DB_USER','SMARTBANK_DB_PASSWORD','SMARTBANK_DEMO_PASSWORD','SMARTBANK_RECOVERY_OUTBOX','SMARTBANK_RECOVERY_MODE','SMARTBANK_SMTP_HOST','SMARTBANK_SMTP_PORT','SMARTBANK_SMTP_USER','SMARTBANK_SMTP_PASSWORD','SMARTBANK_SMTP_FROM','SMARTBANK_SMTP_SECURITY','SMARTBANK_GEMINI_API_KEY','SMARTBANK_GEMINI_MODEL')) {
     if (-not [Environment]::GetEnvironmentVariable($name,'Process')) {
         $value = [Environment]::GetEnvironmentVariable($name,'User')
         if ($null -ne $value) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
