@@ -20,3 +20,9 @@ Thumbs.db
 # Local scratch files and personal generated deliverables.
 /tmp/
 /output/
+
+# Local secrets and environment overrides
+.env
+*.local.properties
+mariadb*
+*.zip

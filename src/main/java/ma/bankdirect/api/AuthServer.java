@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
 import ma.bankdirect.auth.*;
+import ma.bankdirect.chat.*;
 import ma.bankdirect.config.AppConfig;
 import ma.bankdirect.db.Database;
 import ma.bankdirect.dashboard.DashboardRepository;
@@ -24,13 +25,18 @@ public final class AuthServer implements AutoCloseable {
     private final ExecutorService executor=Executors.newFixedThreadPool(4);
     private final AuthService service;
     private final DashboardRepository dashboard=new DashboardRepository(Database::getConnection);
+    private final ChatbotService chatbot;
     private final ProductsService products=new ProductsService(new ProductsRepository(Database::getConnection));
     private final Gson gson=new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private final Map<String,Window> limits=new LinkedHashMap<>();
     private record Window(long minute,int count) {}
 
     public AuthServer(AuthService service,int port) throws IOException {
+        this(service, new ChatbotService(), port);
+    }
+    public AuthServer(AuthService service,ChatbotService chatbot,int port) throws IOException {
         this.service=service;
+        this.chatbot=chatbot;
         server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),32);
         server.setExecutor(executor);server.createContext("/",this::handle);
     }
@@ -75,12 +81,40 @@ public final class AuthServer implements AutoCloseable {
                     JsonObject b=body(exchange);service.resetPassword(text(b,"code"),text(b,"newPassword"));
                     response=Map.of("message","Mot de passe réinitialisé. Reconnectez-vous.");
                 }
-                default -> throw new AuthFailure(404,"NOT_FOUND","Ressource introuvable.");
+                case "GET /chat/conversations" -> {
+                    AuthIdentity identity=service.me(bearer(exchange));
+                    response=Map.of("conversations",chatbot.listConversations(identity.user().id()));
+                }
+                case "POST /chat/conversations" -> {
+                    AuthIdentity identity=service.me(bearer(exchange));
+                    JsonObject b=body(exchange);
+                    String title=b.has("title") && b.get("title").isJsonPrimitive() ? b.get("title").getAsString() : null;
+                    response=chatbot.createConversation(identity.user().id(), title);
+                }
+                case "POST /chat/message" -> {
+                    AuthIdentity identity=service.me(bearer(exchange));
+                    JsonObject b=body(exchange);
+                    String convId=b.has("conversationId") && b.get("conversationId").isJsonPrimitive() ? b.get("conversationId").getAsString() : null;
+                    response=chatbot.ask(identity.user().id(), convId, text(b,"message"));
+                }
+                default -> {
+                    if ("GET".equals(exchange.getRequestMethod()) && path.startsWith("/chat/conversations/")) {
+                        AuthIdentity identity=service.me(bearer(exchange));
+                        String convId=path.substring("/chat/conversations/".length());
+                        ChatHistoryStore.Conversation conv=chatbot.getConversation(identity.user().id(), convId);
+                        if (conv==null) throw new AuthFailure(404,"NOT_FOUND","Conversation introuvable.");
+                        response=conv;
+                    } else {
+                        throw new AuthFailure(404,"NOT_FOUND","Ressource introuvable.");
+                    }
+                }
             }
             if(path.equals("/auth/forgot-password"))minimumResetTime(started);
             reply(exchange,200,response);
         } catch(AuthFailure e) {
             if(exchange.getRequestURI().getPath().equals("/auth/forgot-password"))minimumResetTime(started);
+            reply(exchange,e.status(),Map.of("code",e.code(),"message",e.getMessage()));
+        } catch(GeminiClient.ApiException e) {
             reply(exchange,e.status(),Map.of("code",e.code(),"message",e.getMessage()));
         } catch(JsonParseException | IllegalStateException | IllegalArgumentException e) {
             reply(exchange,400,Map.of("code","INVALID_INPUT","message","La requête est invalide."));
