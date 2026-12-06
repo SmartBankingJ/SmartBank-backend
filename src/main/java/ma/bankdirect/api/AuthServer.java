@@ -14,6 +14,8 @@ import ma.bankdirect.auth.*;
 import ma.bankdirect.config.AppConfig;
 import ma.bankdirect.db.Database;
 import ma.bankdirect.dashboard.DashboardRepository;
+import ma.bankdirect.products.ProductsRepository;
+import ma.bankdirect.products.ProductsService;
 import ma.bankdirect.security.PasswordHasher;
 
 /** Local development API. Binding is deliberately restricted to loopback (no remote HTTP passwords). */
@@ -22,6 +24,7 @@ public final class AuthServer implements AutoCloseable {
     private final ExecutorService executor=Executors.newFixedThreadPool(4);
     private final AuthService service;
     private final DashboardRepository dashboard=new DashboardRepository(Database::getConnection);
+    private final ProductsService products=new ProductsService(new ProductsRepository(Database::getConnection));
     private final Gson gson=new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private final Map<String,Window> limits=new LinkedHashMap<>();
     private record Window(long minute,int count) {}
@@ -41,6 +44,14 @@ public final class AuthServer implements AutoCloseable {
             String path=exchange.getRequestURI().getPath();
             String route=exchange.getRequestMethod()+" "+path;
             if("GET /health".equals(route)){reply(exchange,200,Map.of("status","up"));return;}
+            if(path.equals("/products") || path.startsWith("/products/")) {
+                AuthIdentity identity=service.me(bearer(exchange));
+                if(!"CUSTOMER".equals(identity.user().role()) || identity.customer()==null)
+                    throw new AuthFailure(403,"CUSTOMER_REQUIRED","Cette page est réservée aux clients.");
+                JsonObject requestBody=("GET".equals(exchange.getRequestMethod())?null:body(exchange));
+                reply(exchange,200,products.handle(exchange.getRequestMethod(),path,identity.customer().id(),requestBody));
+                return;
+            }
             if(path.equals("/auth/login") || path.equals("/auth/forgot-password") || path.equals("/auth/reset-password") || path.equals("/auth/change-password")) {
                 if(!allow(exchange,path.equals("/auth/login")?30:10))throw new AuthFailure(429,"RATE_LIMITED","Trop de tentatives. Réessayez dans une minute.");
             }
