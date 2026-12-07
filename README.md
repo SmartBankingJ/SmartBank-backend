@@ -1,17 +1,24 @@
 # SmartBank-backend
 
-Backend Java 17/Maven : modèles métier, JDBC et API locale d’authentification.
+Backend Java 17/Maven : modèles métier, JDBC et API locale d’authentification et de transactions.
 
 ## Structure
 
 ```text
 src/main/java/ma/bankdirect/
-  model/       Clients, utilisateurs, comptes, transactions et enums
-  exception/   Exceptions métier et d’accès aux données
-  util/        Gestion des montants avec BigDecimal
-  config/      Chargement de la configuration
-  db/          Fournisseur de connexions JDBC
-  TestApp.java Vérifications manuelles historiques en console
+  api/          API HTTP locale d’authentification, virements et historique
+  auth/         Authentification, sessions et récupération de compte
+  chat/         Assistant bancaire et historique des conversations
+  config/       Chargement de la configuration
+  dao/          Requêtes JDBC pour l’authentification et les transactions
+  dashboard/    Projection en lecture seule du tableau de bord
+  db/           Connexions JDBC et initialisation du schéma
+  exception/    Exceptions métier et d’accès aux données
+  model/        Clients, utilisateurs, comptes, virements et enums
+  security/     Hachage des mots de passe
+  transaction/  Virements internes atomiques et historique paginé
+  util/         Gestion des montants avec BigDecimal
+  TestApp.java  Vérifications manuelles historiques en console
 src/main/resources/
   app.properties Configuration de démonstration
   sql/schema.sql Schéma MySQL
@@ -28,13 +35,13 @@ Le connecteur MySQL est une dépendance de ce module uniquement. Pour utiliser l
 
 ## État actuel
 
-L’API d’authentification écoute uniquement sur `127.0.0.1:8081`. Elle utilise le serveur HTTP du JDK et Gson ; aucun framework Spring n’est requis. `TestApp` reste un ancien programme manuel ; les nouveaux tests automatisés sont dans `src/test/java`.
+L’API locale d’authentification et de transactions écoute uniquement sur `127.0.0.1:8081`. Elle utilise le serveur HTTP du JDK et Gson ; aucun framework Spring n’est requis. `TestApp` reste un ancien programme manuel ; les nouveaux tests automatisés sont dans `src/test/java`.
 
 Le frontend n’embarque pas la configuration SQL. Les données bancaires de démonstration sont conservées ; `seed.sql` ne crée plus de mot de passe en clair. Les anciennes valeurs en clair ne sont jamais acceptées par l’authentification.
 
 ## Configuration locale et démarrage
 
-Créer une base de développement dédiée, par exemple `bankdirect`, avec les outils MySQL. Préparer un compte applicatif limité à cette base ; utiliser un compte de migration ayant les droits CREATE/ALTER pour l’initialisation, puis des droits SELECT/INSERT/UPDATE/DELETE pour le serveur. Aucun compte ni mot de passe SQL n’est créé automatiquement.
+Créer une base de développement dédiée, par exemple `bankdirect`, avec les outils MySQL. Utiliser un compte administrateur pour les migrations et un compte d’exécution limité par table aux privilèges nécessaires (voir « Administration locale MySQL »). Aucun compte ni mot de passe SQL n’est créé automatiquement.
 
 Dans le terminal qui servira au lancement :
 
@@ -89,6 +96,8 @@ Réponses JSON, erreurs `{ "code": "...", "message": "..." }`, en-tête `Cache-C
 | POST | `/auth/login` | `username`, `password` ; jeton et identité publique, avec `mustChangePassword` |
 | GET | `/auth/me` | Identité du porteur du jeton, sauf première connexion restreinte |
 | GET | `/dashboard` | Projection du tableau de bord du client connecté : comptes, trois opérations terminées, demandes en attente, notifications non lues et conseiller |
+| POST | `/transactions/transfers` | Virement interne entre deux comptes actifs du client connecté ; réponse `201` avec le reçu |
+| GET | `/transactions?page=1&pageSize=50` | Historique paginé du client connecté, du plus récent au plus ancien |
 | POST | `/auth/logout` | Révocation du jeton ; répétable sans erreur |
 | POST | `/auth/change-password` | `currentPassword`, `newPassword` ; nouveau jeton et révocation des anciennes sessions |
 | POST | `/auth/forgot-password` | `username` ; réponse neutre, y compris pour un utilisateur inconnu |
@@ -97,6 +106,25 @@ Réponses JSON, erreurs `{ "code": "...", "message": "..." }`, en-tête `Cache-C
 Pour les routes authentifiées : `Authorization: Bearer <token>`. Les rôles viennent de la base et ne sont jamais choisis dans la demande de connexion. L’interface desktop actuelle est réservée au rôle CUSTOMER ; les interfaces ADMIN/ADVISOR ne sont pas encore développées.
 
 `GET /dashboard` n’accepte aucun identifiant client fourni par le desktop : le client est dérivé de la session bearer validée. Les demandes en attente sont comptées depuis les transactions `PENDING`. Les notifications utilisent la table `notifications`; le conseiller provient de la relation `customers.advisor_id` vers `advisors`. L’action `migrate` crée ces tables sans effacer les données existantes.
+
+### Virements et historique des transactions
+
+Les deux routes exigent `Authorization: Bearer <token>` valide et une identité `CUSTOMER` associée à un client. L’identifiant client provient uniquement de cette session authentifiée ; aucun identifiant client n’est accepté dans le corps du virement.
+
+`POST /transactions/transfers` exige un corps JSON avec `fromAccountId`, `toAccountId` (entiers JSON), `amount` (nombre JSON positif, au plus deux décimales) et un `label` facultatif (chaîne). Aucun champ supplémentaire, notamment `customerId` ou `beneficiaryId`, n’est accepté. Exemple de reçu `201 Created` :
+
+```json
+{
+  "reference": "TRF-...",
+  "amount": 25.50,
+  "newBalance": 74.50,
+  "executedAt": "2026-12-01T10:00:00"
+}
+```
+
+Les erreurs principales sont `400 INVALID_INPUT` (champs, comptes ou paramètres invalides), `401` (jeton absent/invalide/expiré), `403 CUSTOMER_REQUIRED` (rôle ou identité client inadmissible), `409 INSUFFICIENT_FUNDS` et `503 SERVICE_UNAVAILABLE` (base de transactions indisponible). Les erreurs de virement ne révèlent pas l’appartenance des comptes ni les détails SQL.
+
+`GET /transactions` accepte `page` (défaut `1`) et `pageSize` (défaut `50`, maximum `100`). `page` doit être au moins `1`; `pageSize` doit être dans `1..100`. Les valeurs invalides ou un offset non représentable sont rejetés en `400`, sans plafonnement silencieux. La réponse contient `transactions`, `page`, `pageSize` et `totalCount`. Chaque ligne ne contient que `id`, `accountId`, `type`, `direction`, `amount`, `balanceAfter`, `label`, `reference`, `counterpartRib`, `status` et `createdAt`. L’historique est limité au client authentifié, ordonné par date décroissante puis identifiant décroissant, et inclut actuellement tous les statuts du grand livre. Le RIB du compte correspondant est masqué (quatre premiers et quatre derniers caractères).
 
 ## Règles de sécurité et limites
 
@@ -117,7 +145,7 @@ Pour les routes authentifiées : `Authorization: Bearer <token>`. Les rôles vie
 # Ou : mvn test
 ```
 
-Les tests JUnit utilisent H2 en mode MySQL, avec une base isolée par scénario. Ils couvrent la sécurité des mots de passe, les sessions, le verrouillage, la récupération, la concurrence et les endpoints HTTP. Ils ne remplacent pas une recette sur le serveur MySQL réel. Les captures et vérifications graphiques personnelles restent hors des dépôts.
+Les tests JUnit utilisent H2 en mode MySQL, avec une base isolée par scénario. Ils couvrent la sécurité des mots de passe, les sessions, le verrouillage, la récupération, la concurrence et les endpoints HTTP. Les tests de transactions vérifient les virements internes atomiques, les écritures débit/crédit, le contrôle du propriétaire, le rollback en cas d’échec, la pagination et le masquage du RIB. Ils ne remplacent pas une recette sur le serveur MySQL réel. Les captures et vérifications graphiques personnelles restent hors des dépôts.
 
 Références : [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
@@ -142,8 +170,18 @@ La deuxieme commande demande un **nouveau** mot de passe pour `smartbank_app`. E
 | users | SELECT, UPDATE |
 | auth_sessions, password_resets | SELECT, INSERT, UPDATE, DELETE |
 | auth_events | INSERT |
+| accounts | SELECT, UPDATE |
+| transactions | SELECT, INSERT |
 
-Pas de droits sur les autres bases, ni de CREATE, DROP, ALTER, GRANT ou CREATE USER. Ce perimetre couvre l'API d'authentification actuelle ; les futurs services bancaires devront definir leurs propres besoins. Le role fonctionnel CUSTOMER/ADMIN d'un utilisateur SmartBanking est distinct du compte technique MySQL.
+Ces droits sont accordes table par table dans la seule base indiquee. Aucun droit n'est accorde sur les autres bases, ni de CREATE, DROP, ALTER, GRANT ou CREATE USER. Les privileges d'authentification existants restent inchanges ; les droits `accounts` et `transactions` couvrent le service de transactions. Le role fonctionnel CUSTOMER/ADMIN d'un utilisateur SmartBanking est distinct du compte technique MySQL.
+
+Pour une installation locale deja provisionnee, **ne pas relancer `provision`** : `CREATE USER` refuse volontairement un compte existant et ne sert pas a actualiser ses droits. Apres avoir configure le profil administrateur, appliquer uniquement les deux nouveaux droits avec l'action explicite suivante :
+
+```powershell
+.\scripts\database-admin.cmd -Action grant-transactions -Database bankdirect -AppUser smartbank_app -LoginPath smartbank-admin
+```
+
+Cette action exige que le compte existant et les deux tables existent. Elle n'efface aucun privilege et ne change aucun mot de passe ; elle accorde uniquement `SELECT, UPDATE` sur `bankdirect.accounts` et `SELECT, INSERT` sur `bankdirect.transactions`. Les deux GRANT sont executes separement : chaque resultat est affiche et toute attribution partielle termine avec une erreur non nulle, afin de permettre une reprise apres correction. L'action est rejouable ; verifier au besoin avec `SHOW GRANTS FOR 'smartbank_app'@'localhost';` depuis le profil administrateur.
 
 Configurer ensuite le terminal qui lance le backend :
 
