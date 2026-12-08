@@ -3,6 +3,7 @@ package ma.bankdirect.api;
 import com.google.gson.*;
 import com.sun.net.httpserver.*;
 import java.io.*;
+import java.math.BigDecimal;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -17,7 +18,15 @@ import ma.bankdirect.db.Database;
 import ma.bankdirect.dashboard.DashboardRepository;
 import ma.bankdirect.products.ProductsRepository;
 import ma.bankdirect.products.ProductsService;
+import ma.bankdirect.exception.BusinessException;
+import ma.bankdirect.exception.DataAccessException;
+import ma.bankdirect.exception.InsufficientFundsException;
+import ma.bankdirect.model.Transaction;
+import ma.bankdirect.model.TransferReceipt;
+import ma.bankdirect.model.TransferRequest;
 import ma.bankdirect.security.PasswordHasher;
+import ma.bankdirect.transaction.TransactionPage;
+import ma.bankdirect.transaction.TransactionService;
 
 /** Local development API. Binding is deliberately restricted to loopback (no remote HTTP passwords). */
 public final class AuthServer implements AutoCloseable {
@@ -27,16 +36,29 @@ public final class AuthServer implements AutoCloseable {
     private final DashboardRepository dashboard=new DashboardRepository(Database::getConnection);
     private final ChatbotService chatbot;
     private final ProductsService products=new ProductsService(new ProductsRepository(Database::getConnection));
+    private final TransactionService transactions;
     private final Gson gson=new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private final Map<String,Window> limits=new LinkedHashMap<>();
     private record Window(long minute,int count) {}
+    private record PageParameters(long page,int pageSize) {}
+    private record TransferReceiptResponse(String reference,BigDecimal amount,
+            BigDecimal newBalance,String executedAt) {}
+    private record TransactionResponse(long id,long accountId,String type,String direction,
+            BigDecimal amount,BigDecimal balanceAfter,String label,
+            String reference,String counterpartRib,String status,String createdAt) {}
+    private record TransactionsResponse(List<TransactionResponse> transactions,long page,
+            int pageSize,long totalCount) {}
 
     public AuthServer(AuthService service,int port) throws IOException {
-        this(service, new ChatbotService(), port);
+        this(service, new ChatbotService(), new TransactionService(Database::getConnection), port);
     }
     public AuthServer(AuthService service,ChatbotService chatbot,int port) throws IOException {
+        this(service, chatbot, new TransactionService(Database::getConnection), port);
+    }
+    public AuthServer(AuthService service,ChatbotService chatbot,TransactionService transactions,int port) throws IOException {
         this.service=service;
         this.chatbot=chatbot;
+        this.transactions=transactions;
         server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),32);
         server.setExecutor(executor);server.createContext("/",this::handle);
     }
@@ -62,14 +84,27 @@ public final class AuthServer implements AutoCloseable {
                 if(!allow(exchange,path.equals("/auth/login")?30:10))throw new AuthFailure(429,"RATE_LIMITED","Trop de tentatives. Réessayez dans une minute.");
             }
             Object response;
+            int responseStatus=200;
             switch(route) {
                 case "POST /auth/login" -> { JsonObject b=body(exchange);response=service.login(text(b,"username"),text(b,"password")); }
                 case "GET /auth/me" -> response=service.me(bearer(exchange));
                 case "GET /dashboard" -> {
-                    AuthIdentity identity=service.me(bearer(exchange));
-                    if(!"CUSTOMER".equals(identity.user().role()) || identity.customer()==null)
-                        throw new AuthFailure(403,"CUSTOMER_REQUIRED","Cette page est réservée aux clients.");
+                    AuthIdentity identity=requireCustomer(exchange);
                     response=dashboard.load(identity.customer().id());
+                }
+                case "POST /transactions/transfers" -> {
+                    AuthIdentity identity=requireCustomer(exchange);
+                    TransferReceipt receipt=transactions.transfer(identity.customer().id(),transferRequest(body(exchange)));
+                    response=new TransferReceiptResponse(receipt.reference(),receipt.amount(),receipt.newBalance(),
+                            receipt.executedAt().toString());
+                    responseStatus=201;
+                }
+                case "GET /transactions" -> {
+                    AuthIdentity identity=requireCustomer(exchange);
+                    PageParameters page=pagination(exchange);
+                    TransactionPage result=transactions.listTransactions(identity.customer().id(),page.page(),page.pageSize());
+                    List<TransactionResponse> rows=result.transactions().stream().map(this::transactionResponse).toList();
+                    response=new TransactionsResponse(rows,result.page(),result.pageSize(),result.totalCount());
                 }
                 case "POST /auth/logout" -> {service.logout(bearer(exchange));response=Map.of("message","Déconnexion effectuée.");}
                 case "POST /auth/change-password" -> {JsonObject b=body(exchange);response=service.changePassword(bearer(exchange),text(b,"currentPassword"),text(b,"newPassword"));}
@@ -110,10 +145,17 @@ public final class AuthServer implements AutoCloseable {
                 }
             }
             if(path.equals("/auth/forgot-password"))minimumResetTime(started);
-            reply(exchange,200,response);
+            reply(exchange,responseStatus,response);
         } catch(AuthFailure e) {
             if(exchange.getRequestURI().getPath().equals("/auth/forgot-password"))minimumResetTime(started);
             reply(exchange,e.status(),Map.of("code",e.code(),"message",e.getMessage()));
+        } catch(InsufficientFundsException e) {
+            reply(exchange,409,Map.of("code","INSUFFICIENT_FUNDS","message","Le solde est insuffisant pour effectuer ce virement."));
+        } catch(BusinessException e) {
+            reply(exchange,400,Map.of("code","INVALID_INPUT","message","La requête est invalide."));
+        } catch(DataAccessException e) {
+            System.err.println("Transaction database unavailable");
+            reply(exchange,503,Map.of("code","SERVICE_UNAVAILABLE","message","Le service de transactions est indisponible. Réessayez plus tard."));
         } catch(GeminiClient.ApiException e) {
             reply(exchange,e.status(),Map.of("code",e.code(),"message",e.getMessage()));
         } catch(JsonParseException | IllegalStateException | IllegalArgumentException e) {
@@ -125,6 +167,85 @@ public final class AuthServer implements AutoCloseable {
             System.err.println("Authentication request failed: "+e.getClass().getSimpleName());
             reply(exchange,500,Map.of("code","INTERNAL_ERROR","message","Une erreur est survenue. Réessayez plus tard."));
         } finally {exchange.close();}
+    }
+    private AuthIdentity requireCustomer(HttpExchange e) throws SQLException {
+        AuthIdentity identity=service.me(bearer(e));
+        if(!"CUSTOMER".equals(identity.user().role()) || identity.customer()==null)
+            throw new AuthFailure(403,"CUSTOMER_REQUIRED","Cette page est réservée aux clients.");
+        return identity;
+    }
+    private TransferRequest transferRequest(JsonObject body) {
+        Set<String> allowed=Set.of("fromAccountId","toAccountId","amount","label");
+        if(!allowed.containsAll(body.keySet()))
+            throw new JsonParseException("Only internal transfer fields are accepted");
+        long fromAccountId=integer(body,"fromAccountId");
+        long toAccountId=integer(body,"toAccountId");
+        JsonElement amountValue=body.get("amount");
+        if(amountValue==null || !amountValue.isJsonPrimitive() || !amountValue.getAsJsonPrimitive().isNumber())
+            throw new JsonParseException("Numeric amount required");
+        final BigDecimal amount;
+        try {
+            amount=amountValue.getAsBigDecimal();
+        } catch(NumberFormatException e) {
+            throw new JsonParseException("Numeric amount required",e);
+        }
+        String label=null;
+        if(body.has("label") && !body.get("label").isJsonNull()) {
+            JsonElement value=body.get("label");
+            if(!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+                throw new JsonParseException("String label required");
+            label=value.getAsString();
+            if(label.length()>255)throw new JsonParseException("Label too long");
+        }
+        return new TransferRequest(fromAccountId,toAccountId,null,amount,label);
+    }
+    private long integer(JsonObject body,String name) {
+        JsonElement value=body.get(name);
+        if(value==null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+            throw new JsonParseException("Integral number required");
+        try {
+            return value.getAsBigDecimal().longValueExact();
+        } catch(NumberFormatException | ArithmeticException e) {
+            throw new JsonParseException("Integral number required",e);
+        }
+    }
+    private PageParameters pagination(HttpExchange e) {
+        Map<String,String> values=new HashMap<>();
+        String query=e.getRequestURI().getRawQuery();
+        if(query!=null && !query.isEmpty()) {
+            for(String part:query.split("&",-1)) {
+                if(part.isEmpty())continue;
+                int separator=part.indexOf('=');
+                String key=URLDecoder.decode(separator<0?part:part.substring(0,separator),StandardCharsets.UTF_8);
+                String value=URLDecoder.decode(separator<0?"":part.substring(separator+1),StandardCharsets.UTF_8);
+                if(("page".equals(key) || "pageSize".equals(key)) && values.putIfAbsent(key,value)!=null)
+                    throw new JsonParseException("Duplicate pagination parameter");
+            }
+        }
+        long page=queryInteger(values.getOrDefault("page","1"));
+        long size=queryInteger(values.getOrDefault("pageSize","50"));
+        if(page<1 || size<1 || size>100)
+            throw new JsonParseException("Invalid pagination parameter");
+        return new PageParameters(page,(int)size);
+    }
+    private long queryInteger(String value) {
+        if(!value.matches("[0-9]+"))throw new JsonParseException("Positive integer required");
+        try {
+            return Long.parseLong(value);
+        } catch(NumberFormatException e) {
+            throw new JsonParseException("Positive integer required",e);
+        }
+    }
+    private TransactionResponse transactionResponse(Transaction transaction) {
+        return new TransactionResponse(transaction.getId(),transaction.getAccountId(),
+                transaction.getType().name(),transaction.getDirection().name(),transaction.getAmount(),
+                transaction.getBalanceAfter(),transaction.getLabel(),transaction.getReference(),
+                maskRib(transaction.getCounterpartRib()),transaction.getStatus().name(),
+                transaction.getCreatedAt()==null?null:transaction.getCreatedAt().toString());
+    }
+    private static String maskRib(String rib) {
+        if(rib==null || rib.length()<8)return "RIB indisponible";
+        return rib.substring(0,4)+" ... "+rib.substring(rib.length()-4);
     }
     private JsonObject body(HttpExchange e) throws IOException {
         String content=e.getRequestHeaders().getFirst("Content-Type");

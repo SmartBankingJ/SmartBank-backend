@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('configure','provision','menu-migrate','menu-grant','inspect','backup','restore')][string]$Action,
+    [ValidateSet('configure','provision','grant-transactions','menu-migrate','menu-grant','inspect','backup','restore')][string]$Action,
     [switch]$UseLocalRoot,
     [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]{0,39}$')][string]$Database = 'bankdirect',
     [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]{0,39}$')][string]$LoginPath = 'smartbank-admin',
@@ -99,6 +99,8 @@ GRANT SELECT, UPDATE ON $Database.users TO '$AppUser'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON $Database.auth_sessions TO '$AppUser'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON $Database.password_resets TO '$AppUser'@'localhost';
 GRANT INSERT ON $Database.auth_events TO '$AppUser'@'localhost';
+GRANT SELECT, UPDATE ON $Database.accounts TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT ON $Database.transactions TO '$AppUser'@'localhost';
 SHOW GRANTS FOR '$AppUser'@'localhost';
 "@
         Invoke-MySql -Sql $sql -Sensitive
@@ -129,6 +131,35 @@ SHOW GRANTS FOR '$AppUser'@'localhost';
 "@
     Invoke-MySql -Sql $sql
     Write-Output "Droits Menu accordés à $AppUser sur les tables nécessaires uniquement."
+    return
+}
+
+if ($Action -eq 'grant-transactions') {
+    $accountCount = Invoke-MySql "SELECT COUNT(*) FROM mysql.user WHERE User='$AppUser' AND Host='localhost';"
+    if ($accountCount -ne '1') { throw "Le compte MySQL '$AppUser'@'localhost' n'existe pas. Aucun droit modifie." }
+    $tableCount = Invoke-MySql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$Database' AND TABLE_NAME IN ('accounts','transactions');"
+    if ($tableCount -ne '2') { throw "Les tables accounts et transactions sont introuvables dans $Database. Aucun droit modifie." }
+
+    $grants = @(
+        [pscustomobject]@{ Name='accounts (SELECT, UPDATE)'; Sql="GRANT SELECT, UPDATE ON $Database.accounts TO '$AppUser'@'localhost';" },
+        [pscustomobject]@{ Name='transactions (SELECT, INSERT)'; Sql="GRANT SELECT, INSERT ON $Database.transactions TO '$AppUser'@'localhost';" }
+    )
+    $applied = @()
+    $failed = @()
+    foreach ($grant in $grants) {
+        try {
+            [void](Invoke-MySql -Sql $grant.Sql)
+            $applied += $grant.Name
+        } catch {
+            $failed += $grant.Name
+        }
+    }
+    foreach ($name in $applied) { Write-Output "Droits appliques : $name" }
+    foreach ($name in $failed) { Write-Output "Echec du droit : $name" }
+    if ($failed.Count -gt 0) {
+        throw "Attribution partielle : $($applied.Count) droit(s) applique(s), $($failed.Count) echec(s). Corriger l'erreur puis relancer grant-transactions."
+    }
+    Write-Output "Droits transactionnels appliques a '$AppUser'@'localhost' sur les seules tables accounts et transactions de $Database. Aucun droit existant retire ou mot de passe modifie."
     return
 }
 
