@@ -61,7 +61,7 @@ Pour une base existante dont les tables métier sont déjà présentes :
 .\scripts\run-backend.cmd -Action migrate
 ```
 
-La migration ajoute les colonnes `locked_until`, `must_change_password`, `password_changed_at` à `users`, puis les tables `auth_sessions`, `password_resets` et `auth_events`. Elle est rejouable et ne supprime ni comptes ni opérations. Les anciens utilisateurs avec mot de passe en clair doivent passer par la récupération ou une réinitialisation administrative.
+La migration ajoute les colonnes `locked_until`, `must_change_password`, `password_changed_at` a `users`, les tables d'authentification et les tables Menu (`product_cards`, options/plafonds, oppositions et commandes de chequier). Elle est rejouable et ne supprime ni comptes ni operations.
 
 Pour initialiser EXPLICITEMENT une base de démonstration dédiée :
 
@@ -96,6 +96,13 @@ Réponses JSON, erreurs `{ "code": "...", "message": "..." }`, en-tête `Cache-C
 | POST | `/auth/login` | `username`, `password` ; jeton et identité publique, avec `mustChangePassword` |
 | GET | `/auth/me` | Identité du porteur du jeton, sauf première connexion restreinte |
 | GET | `/dashboard` | Projection du tableau de bord du client connecté : comptes, trois opérations terminées, demandes en attente, notifications non lues et conseiller |
+| GET | `/products/cards` | Cartes du client, options et plafonds persistes |
+| PUT | `/products/cards/{id}/settings` | Enregistre les options et le blocage local de la carte de demonstration |
+| PUT | `/products/cards/{id}/limits` | Enregistre les six plafonds |
+| POST/GET | `/products/cards/{id}/oppositions`, `/products/oppositions` | Enregistre et consulte les demandes de demonstration |
+| POST/GET | `/products/checkbooks` | Enregistre et consulte les commandes de demonstration |
+| GET | `/products/accounts/{id}/rib` | Coordonnees RIB/IBAN du compte authentifie |
+| GET | `/products/recharge-cards`, `/products/recharge-history` | Cartes prepays et historique existant |
 | POST | `/transactions/transfers` | Virement interne entre deux comptes actifs du client connecté ; réponse `201` avec le reçu |
 | GET | `/transactions?page=1&pageSize=50` | Historique paginé du client connecté, du plus récent au plus ancien |
 | POST | `/auth/logout` | Révocation du jeton ; répétable sans erreur |
@@ -105,7 +112,7 @@ Réponses JSON, erreurs `{ "code": "...", "message": "..." }`, en-tête `Cache-C
 
 Pour les routes authentifiées : `Authorization: Bearer <token>`. Les rôles viennent de la base et ne sont jamais choisis dans la demande de connexion. L’interface desktop actuelle est réservée au rôle CUSTOMER ; les interfaces ADMIN/ADVISOR ne sont pas encore développées.
 
-`GET /dashboard` n’accepte aucun identifiant client fourni par le desktop : le client est dérivé de la session bearer validée. Les demandes en attente sont comptées depuis les transactions `PENDING`. Les notifications utilisent la table `notifications`; le conseiller provient de la relation `customers.advisor_id` vers `advisors`. L’action `migrate` crée ces tables sans effacer les données existantes.
+`GET /dashboard` et les routes `/products` derivent le client de la session bearer validee. Les cartes de demonstration sont creees lors de la premiere lecture pour les comptes courants actifs. Options, plafonds, oppositions et commandes de chequier sont conservees dans `product_*`. Ce backend local n'envoie pas de demande a une banque. La migration ne supprime pas les donnees existantes.
 
 ### Virements et historique des transactions
 
@@ -167,11 +174,13 @@ La deuxieme commande demande un **nouveau** mot de passe pour `smartbank_app`. E
 | Table | Droits du compte d'execution |
 | --- | --- |
 | customers | SELECT |
+| accounts | SELECT, UPDATE |
+| transactions | SELECT, INSERT |
 | users | SELECT, UPDATE |
 | auth_sessions, password_resets | SELECT, INSERT, UPDATE, DELETE |
 | auth_events | INSERT |
-| accounts | SELECT, UPDATE |
-| transactions | SELECT, INSERT |
+| product_cards, product_card_options, product_card_limits | SELECT, INSERT, UPDATE |
+| product_opposition_requests, product_checkbook_requests | SELECT, INSERT |
 
 Ces droits sont accordes table par table dans la seule base indiquee. Aucun droit n'est accorde sur les autres bases, ni de CREATE, DROP, ALTER, GRANT ou CREATE USER. Les privileges d'authentification existants restent inchanges ; les droits `accounts` et `transactions` couvrent le service de transactions. Le role fonctionnel CUSTOMER/ADMIN d'un utilisateur SmartBanking est distinct du compte technique MySQL.
 
