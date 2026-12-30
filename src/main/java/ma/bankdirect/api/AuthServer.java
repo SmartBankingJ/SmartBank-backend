@@ -15,7 +15,10 @@ import ma.bankdirect.auth.*;
 import ma.bankdirect.chat.*;
 import ma.bankdirect.config.AppConfig;
 import ma.bankdirect.db.Database;
+import ma.bankdirect.db.DatabaseBootstrap;
 import ma.bankdirect.dashboard.DashboardRepository;
+import ma.bankdirect.products.ProductsRepository;
+import ma.bankdirect.products.ProductsService;
 import ma.bankdirect.exception.BusinessException;
 import ma.bankdirect.exception.DataAccessException;
 import ma.bankdirect.exception.InsufficientFundsException;
@@ -36,6 +39,7 @@ public final class AuthServer implements AutoCloseable {
     private final AuthService service;
     private final DashboardRepository dashboard=new DashboardRepository(Database::getConnection);
     private final ChatbotService chatbot;
+    private final ProductsService products=new ProductsService(new ProductsRepository(Database::getConnection));
     private final TransactionService transactions;
     private final Gson gson=new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private final Map<String,Window> limits=new LinkedHashMap<>();
@@ -72,6 +76,14 @@ public final class AuthServer implements AutoCloseable {
             String path=exchange.getRequestURI().getPath();
             String route=exchange.getRequestMethod()+" "+path;
             if("GET /health".equals(route)){reply(exchange,200,Map.of("status","up"));return;}
+            if(path.equals("/products") || path.startsWith("/products/")) {
+                AuthIdentity identity=service.me(bearer(exchange));
+                if(!"CUSTOMER".equals(identity.user().role()) || identity.customer()==null)
+                    throw new AuthFailure(403,"CUSTOMER_REQUIRED","Cette page est réservée aux clients.");
+                JsonObject requestBody=("GET".equals(exchange.getRequestMethod())?null:body(exchange));
+                reply(exchange,200,products.handle(exchange.getRequestMethod(),path,identity.customer().id(),requestBody));
+                return;
+            }
             if(path.equals("/auth/login") || path.equals("/auth/forgot-password") || path.equals("/auth/reset-password") || path.equals("/auth/change-password")) {
                 if(!allow(exchange,path.equals("/auth/login")?30:10))throw new AuthFailure(429,"RATE_LIMITED","Trop de tentatives. Réessayez dans une minute.");
             }
@@ -297,39 +309,9 @@ public final class AuthServer implements AutoCloseable {
         e.getResponseHeaders().set("X-Content-Type-Options","nosniff");
         e.sendResponseHeaders(status,bytes.length);e.getResponseBody().write(bytes);
     }
-    private static void verifyDatabaseReady() {
-        try (java.sql.Connection c = Database.getConnection();
-             java.sql.Statement s = c.createStatement()) {
-            s.executeQuery("SELECT id,username,password_hash,role,status,failed_attempts,customer_id,locked_until,must_change_password FROM users LIMIT 0").close();
-            s.executeQuery("SELECT id,first_name,last_name,email,gender,birth_date,city_pop,latitude,longitude,merchant_category FROM customers LIMIT 0").close();
-            s.executeQuery("SELECT token_hash FROM auth_sessions LIMIT 0").close();
-            s.executeQuery("SELECT id FROM auth_events LIMIT 0").close();
-            s.executeQuery("SELECT id,customer_id,balance,status FROM accounts LIMIT 0").close();
-            s.executeQuery("SELECT id,account_id FROM transactions LIMIT 0").close();
-            s.executeQuery("SELECT id FROM fraud_alerts LIMIT 0").close();
-        } catch (SQLException e) {
-            String state = e.getSQLState();
-            int code = e.getErrorCode();
-            System.err.println("Database preflight check failed (SQL state: " + state + ", error code: " + code + ").");
-            if ("28000".equals(state) || code == 1045) {
-                System.err.println("Cause: MySQL access denied for db.user='" + AppConfig.get("db.user")
-                        + "'. Set SMARTBANK_DB_USER / SMARTBANK_DB_PASSWORD (or create SmartBank-backend/app.local.properties).");
-            } else if ("42S02".equals(state) || "42S22".equals(state) || code == 1146 || code == 1054) {
-                System.err.println("Cause: Missing table or column in database. Run: .\\scripts\\run-backend.cmd -Action migrate");
-            } else if ("42000".equals(state) && code == 1049) {
-                System.err.println("Cause: Unknown database. Create 'bankdirect' and run: .\\scripts\\run-backend.cmd -Action init-demo");
-            } else if ("42000".equals(state) && (code == 1142 || code == 1044)) {
-                System.err.println("Cause: Insufficient MySQL privileges for db.user='" + AppConfig.get("db.user")
-                        + "'. Run database-admin.cmd -Action provision / grant-transactions, or use a privileged local user.");
-            } else {
-                System.err.println("Cause: Cannot reach or query MySQL at db.url='" + AppConfig.get("db.url") + "'. Ensure MySQL is running.");
-            }
-            System.exit(1);
-        }
-    }
 
     public static void main(String[] args) throws Exception {
-        verifyDatabaseReady();
+        DatabaseBootstrap.ensureReady();
         RecoveryDelivery delivery=null;
         String outbox=AppConfig.get("recovery.outbox");
         String mode=AppConfig.getOrDefault("recovery.mode",outbox!=null && !outbox.isBlank()?"local":"disabled");

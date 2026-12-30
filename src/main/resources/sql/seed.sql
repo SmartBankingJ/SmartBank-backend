@@ -39,8 +39,8 @@ ON DUPLICATE KEY UPDATE id=id;
 INSERT INTO transactions (id, account_id, type, direction, amount, balance_after, label, reference, counterpart_rib, status, created_at)
 VALUES
     (1, 1, 'BENEFICIARY_TRANSFER', 'DEBIT', 500.00, 24500.00, 'Virement vers Fatima Zahra Benali', 'DEMO-VIR-0001', '225780000055443322110099', 'COMPLETED', NOW()),
-    (2, 1, 'BENEFICIARY_TRANSFER', 'DEBIT', 1200.00, 25000.00, 'Virement vers bénéficiaire', 'DEMO-VIR-0002', '225780000055443322110099', 'COMPLETED', DATE_SUB(NOW(), INTERVAL 1 HOUR)),
-    (3, 1, 'BILL_PAYMENT', 'DEBIT', 350.00, 26200.00, 'Paiement par carte 47791', 'DEMO-CARD-0003', NULL, 'COMPLETED', DATE_SUB(NOW(), INTERVAL 1 DAY))
+    (2, 1, 'BENEFICIARY_TRANSFER', 'DEBIT', 1200.00, 25000.00, 'Virement vers bénéficiaire', 'DEMO-VIR-0002', '225780000055443322110099', 'COMPLETED', TIMESTAMPADD(HOUR, -1, NOW())),
+    (3, 1, 'BILL_PAYMENT', 'DEBIT', 350.00, 26200.00, 'Paiement par carte 47791', 'DEMO-CARD-0003', NULL, 'COMPLETED', TIMESTAMPADD(DAY, -1, NOW()))
 ON DUPLICATE KEY UPDATE id=id;
 
 -- Bénéficiaire enregistré
