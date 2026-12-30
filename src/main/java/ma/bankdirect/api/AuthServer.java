@@ -19,6 +19,9 @@ import ma.bankdirect.dashboard.DashboardRepository;
 import ma.bankdirect.exception.BusinessException;
 import ma.bankdirect.exception.DataAccessException;
 import ma.bankdirect.exception.InsufficientFundsException;
+import ma.bankdirect.fraud.FraudDetectedException;
+import ma.bankdirect.fraud.FraudDetector;
+import ma.bankdirect.fraud.OnnxFraudCheck;
 import ma.bankdirect.model.Transaction;
 import ma.bankdirect.model.TransferReceipt;
 import ma.bankdirect.model.TransferRequest;
@@ -138,6 +141,11 @@ public final class AuthServer implements AutoCloseable {
         } catch(AuthFailure e) {
             if(exchange.getRequestURI().getPath().equals("/auth/forgot-password"))minimumResetTime(started);
             reply(exchange,e.status(),Map.of("code",e.code(),"message",e.getMessage()));
+        } catch(FraudDetectedException e) {
+            reply(exchange,409,Map.of(
+                    "code","FRAUD_SUSPECTED",
+                    "message","Virement bloqué : opération suspecte détectée.",
+                    "probability",e.getResult().getScore()));
         } catch(InsufficientFundsException e) {
             reply(exchange,409,Map.of("code","INSUFFICIENT_FUNDS","message","Le solde est insuffisant pour effectuer ce virement."));
         } catch(BusinessException e) {
@@ -164,11 +172,26 @@ public final class AuthServer implements AutoCloseable {
         return identity;
     }
     private TransferRequest transferRequest(JsonObject body) {
-        Set<String> allowed=Set.of("fromAccountId","toAccountId","amount","label");
+        Set<String> allowed=Set.of("fromAccountId","toAccountId","toRib","amount","label");
         if(!allowed.containsAll(body.keySet()))
             throw new JsonParseException("Only internal transfer fields are accepted");
         long fromAccountId=integer(body,"fromAccountId");
-        long toAccountId=integer(body,"toAccountId");
+        boolean hasToAccountId=body.has("toAccountId") && !body.get("toAccountId").isJsonNull();
+        boolean hasToRib=body.has("toRib") && !body.get("toRib").isJsonNull();
+        if(hasToAccountId==hasToRib)
+            throw new JsonParseException("Provide either toAccountId or toRib");
+        long toAccountId;
+        if(hasToRib) {
+            JsonElement ribValue=body.get("toRib");
+            if(!ribValue.isJsonPrimitive() || !ribValue.getAsJsonPrimitive().isString())
+                throw new JsonParseException("String toRib required");
+            String rib=ribValue.getAsString().trim();
+            if(rib.isEmpty())throw new JsonParseException("Non-empty toRib required");
+            toAccountId=transactions.accountIdByRib(rib)
+                    .orElseThrow(() -> new BusinessException("Compte destinataire introuvable."));
+        } else {
+            toAccountId=integer(body,"toAccountId");
+        }
         JsonElement amountValue=body.get("amount");
         if(amountValue==null || !amountValue.isJsonPrimitive() || !amountValue.getAsJsonPrimitive().isNumber())
             throw new JsonParseException("Numeric amount required");
@@ -278,11 +301,12 @@ public final class AuthServer implements AutoCloseable {
         try (java.sql.Connection c = Database.getConnection();
              java.sql.Statement s = c.createStatement()) {
             s.executeQuery("SELECT id,username,password_hash,role,status,failed_attempts,customer_id,locked_until,must_change_password FROM users LIMIT 0").close();
-            s.executeQuery("SELECT id,first_name,last_name,email FROM customers LIMIT 0").close();
+            s.executeQuery("SELECT id,first_name,last_name,email,gender,birth_date,city_pop,latitude,longitude,merchant_category FROM customers LIMIT 0").close();
             s.executeQuery("SELECT token_hash FROM auth_sessions LIMIT 0").close();
             s.executeQuery("SELECT id FROM auth_events LIMIT 0").close();
             s.executeQuery("SELECT id,customer_id,balance,status FROM accounts LIMIT 0").close();
             s.executeQuery("SELECT id,account_id FROM transactions LIMIT 0").close();
+            s.executeQuery("SELECT id FROM fraud_alerts LIMIT 0").close();
         } catch (SQLException e) {
             String state = e.getSQLState();
             int code = e.getErrorCode();
@@ -319,8 +343,16 @@ public final class AuthServer implements AutoCloseable {
             System.out.println("Development recovery simulation enabled: "+directory);
         } else if(!"disabled".equals(mode))throw new IllegalArgumentException("SMARTBANK_RECOVERY_MODE must be smtp, local or disabled");
         AuthService service=new AuthService(Database::getConnection,new PasswordHasher(),Clock.systemUTC(),delivery);
-        AuthServer api=new AuthServer(service,Integer.parseInt(AppConfig.getOrDefault("api.port","8081")));
-        Runtime.getRuntime().addShutdownHook(new Thread(api::close));api.start();
+        FraudDetector fraudDetector=new FraudDetector();
+        TransactionService transactionService=new TransactionService(
+                Database::getConnection,Clock.systemUTC(),new OnnxFraudCheck(fraudDetector));
+        AuthServer api=new AuthServer(service,new ChatbotService(),transactionService,
+                Integer.parseInt(AppConfig.getOrDefault("api.port","8081")));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            api.close();
+            try { fraudDetector.close(); } catch (Exception ignored) {}
+        }));
+        api.start();
         System.out.println("SmartBanking authentication API: http://127.0.0.1:"+api.port());
     }
 }

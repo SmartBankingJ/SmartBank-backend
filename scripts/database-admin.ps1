@@ -97,6 +97,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON $Database.password_resets TO '$AppUser'@
 GRANT INSERT ON $Database.auth_events TO '$AppUser'@'localhost';
 GRANT SELECT, UPDATE ON $Database.accounts TO '$AppUser'@'localhost';
 GRANT SELECT, INSERT ON $Database.transactions TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT ON $Database.fraud_alerts TO '$AppUser'@'localhost';
 SHOW GRANTS FOR '$AppUser'@'localhost';
 "@
         Invoke-MySql -Sql $sql -Sensitive
@@ -108,12 +109,13 @@ SHOW GRANTS FOR '$AppUser'@'localhost';
 if ($Action -eq 'grant-transactions') {
     $accountCount = Invoke-MySql "SELECT COUNT(*) FROM mysql.user WHERE User='$AppUser' AND Host='localhost';"
     if ($accountCount -ne '1') { throw "Le compte MySQL '$AppUser'@'localhost' n'existe pas. Aucun droit modifie." }
-    $tableCount = Invoke-MySql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$Database' AND TABLE_NAME IN ('accounts','transactions');"
-    if ($tableCount -ne '2') { throw "Les tables accounts et transactions sont introuvables dans $Database. Aucun droit modifie." }
+    $tableCount = Invoke-MySql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$Database' AND TABLE_NAME IN ('accounts','transactions','fraud_alerts');"
+    if ($tableCount -ne '3') { throw "Les tables accounts, transactions et fraud_alerts sont introuvables dans $Database. Aucun droit modifie." }
 
     $grants = @(
         [pscustomobject]@{ Name='accounts (SELECT, UPDATE)'; Sql="GRANT SELECT, UPDATE ON $Database.accounts TO '$AppUser'@'localhost';" },
-        [pscustomobject]@{ Name='transactions (SELECT, INSERT)'; Sql="GRANT SELECT, INSERT ON $Database.transactions TO '$AppUser'@'localhost';" }
+        [pscustomobject]@{ Name='transactions (SELECT, INSERT)'; Sql="GRANT SELECT, INSERT ON $Database.transactions TO '$AppUser'@'localhost';" },
+        [pscustomobject]@{ Name='fraud_alerts (SELECT, INSERT)'; Sql="GRANT SELECT, INSERT ON $Database.fraud_alerts TO '$AppUser'@'localhost';" }
     )
     $applied = @()
     $failed = @()
@@ -130,7 +132,7 @@ if ($Action -eq 'grant-transactions') {
     if ($failed.Count -gt 0) {
         throw "Attribution partielle : $($applied.Count) droit(s) applique(s), $($failed.Count) echec(s). Corriger l'erreur puis relancer grant-transactions."
     }
-    Write-Output "Droits transactionnels appliques a '$AppUser'@'localhost' sur les seules tables accounts et transactions de $Database. Aucun droit existant retire ou mot de passe modifie."
+    Write-Output "Droits transactionnels appliques a '$AppUser'@'localhost' sur les tables accounts, transactions et fraud_alerts de $Database. Aucun droit existant retire ou mot de passe modifie."
     return
 }
 
