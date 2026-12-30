@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS customers (
     email VARCHAR(120),
     phone VARCHAR(30),
     address VARCHAR(255),
+    gender VARCHAR(1),
+    birth_date DATE,
+    city_pop INT,
+    latitude DOUBLE,
+    longitude DOUBLE,
+    merchant_category VARCHAR(40),
     advisor_id BIGINT NULL
 );
 
@@ -76,4 +82,18 @@ CREATE TABLE IF NOT EXISTS beneficiaries (
     created_at DATETIME NOT NULL,
     UNIQUE (customer_id, rib),
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS fraud_alerts (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    customer_id BIGINT NOT NULL,
+    from_account_id BIGINT NOT NULL,
+    to_account_id BIGINT NOT NULL,
+    amount DECIMAL(15,2) NOT NULL,
+    probability DOUBLE NOT NULL,
+    reason VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+    FOREIGN KEY (from_account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (to_account_id) REFERENCES accounts(id) ON DELETE CASCADE
 );

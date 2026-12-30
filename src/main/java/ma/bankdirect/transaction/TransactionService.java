@@ -6,15 +6,21 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import ma.bankdirect.dao.TransactionRepository;
 import ma.bankdirect.dao.TransactionRepository.AccountRow;
 import ma.bankdirect.exception.BusinessException;
 import ma.bankdirect.exception.DataAccessException;
 import ma.bankdirect.exception.InsufficientFundsException;
+import ma.bankdirect.fraud.FraudCheck;
+import ma.bankdirect.fraud.FraudDetectedException;
+import ma.bankdirect.fraud.FraudResult;
 import ma.bankdirect.model.Transaction;
 import ma.bankdirect.model.TransferReceipt;
 import ma.bankdirect.model.TransferRequest;
+import ma.bankdirect.model.enums.TransactionType;
 
 /** Customer-scoped transaction operations. The customer id must come from a trusted caller. */
 public final class TransactionService {
@@ -31,15 +37,28 @@ public final class TransactionService {
     private final Connections connections;
     private final Clock clock;
     private final TransactionRepository repository;
+    private final FraudCheck fraudCheck;
 
     public TransactionService(Connections connections) {
-        this(connections, Clock.systemUTC());
+        this(connections, Clock.systemUTC(), FraudCheck.none());
     }
 
     public TransactionService(Connections connections, Clock clock) {
-        this.connections = connections;
-        this.clock = clock;
+        this(connections, clock, FraudCheck.none());
+    }
+
+    public TransactionService(Connections connections, Clock clock, FraudCheck fraudCheck) {
+        this.connections = Objects.requireNonNull(connections, "connections");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.fraudCheck = Objects.requireNonNull(fraudCheck, "fraudCheck");
         this.repository = new TransactionRepository();
+    }
+
+    public Optional<Long> accountIdByRib(String rib) {
+        if (rib == null || rib.isBlank()) {
+            throw new BusinessException("RIB invalide.");
+        }
+        return inTransaction(c -> repository.findAccountIdByRib(c, rib.trim()));
     }
 
     public TransferReceipt transfer(long customerId, TransferRequest request) {
@@ -62,42 +81,62 @@ public final class TransactionService {
             throw new BusinessException("Le montant doit être positif et comporter au plus deux décimales.");
         }
 
-        return inTransaction(c -> {
-            List<AccountRow> locked = repository.lockAccounts(c, fromAccountId, toAccountId);
-            if (locked.size() != 2) {
-                throw inaccessibleAccount();
-            }
-            AccountRow first = locked.get(0);
-            AccountRow second = locked.get(1);
-            AccountRow source = first.id() == fromAccountId ? first : second;
-            AccountRow destination = first.id() == toAccountId ? first : second;
-            if (source.customerId() != customerId || destination.customerId() != customerId
-                    || !"ACTIVE".equals(source.status()) || !"ACTIVE".equals(destination.status())) {
-                throw inaccessibleAccount();
-            }
-            if (!source.currency().equals(destination.currency())) {
-                throw new BusinessException("Les devises des comptes doivent être identiques.");
-            }
-            if (source.balance().compareTo(amount) < 0) {
-                throw new InsufficientFundsException();
-            }
+        try {
+            return inTransaction(c -> {
+                List<AccountRow> locked = repository.lockAccounts(c, fromAccountId, toAccountId);
+                if (locked.size() != 2) {
+                    throw inaccessibleAccount();
+                }
+                AccountRow first = locked.get(0);
+                AccountRow second = locked.get(1);
+                AccountRow source = first.id() == fromAccountId ? first : second;
+                AccountRow destination = first.id() == toAccountId ? first : second;
+                if (source.customerId() != customerId
+                        || !"ACTIVE".equals(source.status()) || !"ACTIVE".equals(destination.status())) {
+                    throw inaccessibleAccount();
+                }
+                if (!source.currency().equals(destination.currency())) {
+                    throw new BusinessException("Les devises des comptes doivent être identiques.");
+                }
+                if (source.balance().compareTo(amount) < 0) {
+                    throw new InsufficientFundsException();
+                }
 
-            BigDecimal sourceBalance = source.balance().subtract(amount);
-            BigDecimal destinationBalance = destination.balance().add(amount);
-            repository.updateBalance(c, source.id(), sourceBalance);
-            repository.updateBalance(c, destination.id(), destinationBalance);
+                LocalDateTime executedAt = LocalDateTime.now(clock);
+                boolean externalTransfer = destination.customerId() != customerId;
+                if (externalTransfer) {
+                    FraudCheck.Verdict verdict = fraudCheck.check(
+                            c, customerId, source.id(), destination.id(), amount, executedAt);
+                    if (verdict.fraud()) {
+                        throw new FraudDetectedException(new FraudResult(true, verdict.probability()));
+                    }
+                }
 
-            LocalDateTime executedAt = LocalDateTime.now(clock);
-            String reference = "TRF-" + UUID.randomUUID().toString().replace("-", "");
-            Transaction debit = Transaction.debit(source.id(), request, reference, sourceBalance, executedAt);
-            debit.setCounterpartRib(destination.rib());
-            Transaction credit = Transaction.credit(destination.id(), request, reference, destinationBalance, executedAt);
-            credit.setCounterpartRib(source.rib());
-            repository.insert(c, debit);
-            repository.insert(c, credit);
+                BigDecimal sourceBalance = source.balance().subtract(amount);
+                BigDecimal destinationBalance = destination.balance().add(amount);
+                repository.updateBalance(c, source.id(), sourceBalance);
+                repository.updateBalance(c, destination.id(), destinationBalance);
 
-            return new TransferReceipt(reference, amount, sourceBalance, executedAt);
-        });
+                String reference = "TRF-" + UUID.randomUUID().toString().replace("-", "");
+                TransactionType type = externalTransfer
+                        ? TransactionType.BENEFICIARY_TRANSFER
+                        : TransactionType.INTERNAL_TRANSFER;
+                Transaction debit = Transaction.debit(source.id(), request, reference, sourceBalance, executedAt);
+                debit.setType(type);
+                debit.setCounterpartRib(destination.rib());
+                Transaction credit = Transaction.credit(destination.id(), request, reference, destinationBalance, executedAt);
+                credit.setType(type);
+                credit.setCounterpartRib(source.rib());
+                repository.insert(c, debit);
+                repository.insert(c, credit);
+
+                return new TransferReceipt(reference, amount, sourceBalance, executedAt);
+            });
+        } catch (FraudDetectedException blocked) {
+            recordFraudAlert(customerId, fromAccountId, toAccountId, amount,
+                    blocked.getResult().getScore(), blocked.getMessage(), LocalDateTime.now(clock));
+            throw blocked;
+        }
     }
 
     public List<Transaction> listTransactions(long customerId) {
@@ -123,6 +162,16 @@ public final class TransactionService {
         return inTransaction(c -> new TransactionPage(
                 repository.listForCustomer(c, customerId, pageSize, offset),
                 page, pageSize, repository.countForCustomer(c, customerId)));
+    }
+
+    private void recordFraudAlert(long customerId, long fromAccountId, long toAccountId,
+                                  BigDecimal amount, double probability, String reason,
+                                  LocalDateTime createdAt) {
+        inTransaction(c -> {
+            repository.insertFraudAlert(c, customerId, fromAccountId, toAccountId,
+                    amount, probability, reason, createdAt);
+            return null;
+        });
     }
 
     private <T> T inTransaction(Work<T> work) {

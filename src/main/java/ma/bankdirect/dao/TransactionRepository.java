@@ -5,6 +5,7 @@ import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import ma.bankdirect.model.Transaction;
 import ma.bankdirect.model.enums.Direction;
 import ma.bankdirect.model.enums.TransactionStatus;
@@ -35,6 +36,33 @@ public final class TransactionRepository {
                         r.getString("rib"), r.getString("currency"),
                         r.getBigDecimal("balance"), r.getString("status")) : null;
             }
+        }
+    }
+
+    public Optional<Long> findAccountIdByRib(Connection c, String rib) throws SQLException {
+        String sql = "SELECT id FROM accounts WHERE rib=?";
+        try (PreparedStatement s = c.prepareStatement(sql)) {
+            s.setString(1, rib);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next() ? Optional.of(r.getLong("id")) : Optional.empty();
+            }
+        }
+    }
+
+    public void insertFraudAlert(Connection c, long customerId, long fromAccountId, long toAccountId,
+                                 BigDecimal amount, double probability, String reason,
+                                 LocalDateTime createdAt) throws SQLException {
+        String sql = "INSERT INTO fraud_alerts(customer_id,from_account_id,to_account_id,amount,"
+                + "probability,reason,created_at) VALUES (?,?,?,?,?,?,?)";
+        try (PreparedStatement s = c.prepareStatement(sql)) {
+            s.setLong(1, customerId);
+            s.setLong(2, fromAccountId);
+            s.setLong(3, toAccountId);
+            s.setBigDecimal(4, amount);
+            s.setDouble(5, probability);
+            s.setString(6, reason);
+            s.setTimestamp(7, Timestamp.valueOf(createdAt));
+            s.executeUpdate();
         }
     }
 

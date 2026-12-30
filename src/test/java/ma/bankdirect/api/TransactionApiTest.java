@@ -18,6 +18,7 @@ import java.util.UUID;
 import ma.bankdirect.auth.AuthService;
 import ma.bankdirect.chat.ChatbotService;
 import ma.bankdirect.db.AuthSchema;
+import ma.bankdirect.fraud.FraudCheck;
 import ma.bankdirect.security.PasswordHasher;
 import ma.bankdirect.transaction.TransactionService;
 import org.junit.jupiter.api.AfterEach;
@@ -62,6 +63,9 @@ class TransactionApiTest {
                     + "balance_after DECIMAL(15,2) NOT NULL,label VARCHAR(255),reference VARCHAR(40) NOT NULL,"
                     + "counterpart_rib VARCHAR(30),status VARCHAR(20) NOT NULL,created_at DATETIME NOT NULL,"
                     + "FOREIGN KEY(account_id) REFERENCES accounts(id))");
+            s.execute("CREATE TABLE IF NOT EXISTS fraud_alerts(id BIGINT AUTO_INCREMENT PRIMARY KEY,customer_id BIGINT NOT NULL,"
+                    + "from_account_id BIGINT NOT NULL,to_account_id BIGINT NOT NULL,amount DECIMAL(15,2) NOT NULL,"
+                    + "probability DOUBLE NOT NULL,reason VARCHAR(255) NOT NULL,created_at DATETIME NOT NULL)");
             LocalDateTime openedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
             try (PreparedStatement p = c.prepareStatement(
                     "INSERT INTO accounts(id,customer_id,rib,type,currency,balance,status,opened_at) VALUES (?,?,?,?,?,?,?,?)")) {
@@ -273,6 +277,44 @@ class TransactionApiTest {
                 assertTrue(r.next());
                 return r.getBigDecimal(1);
             }
+        }
+    }
+
+    @Test
+    void externalTransferByRibReturns409FraudSuspectedAndRecordsAlertWhenBlocked() throws Exception {
+        server.close();
+        Clock clock = Clock.fixed(LocalDateTime.of(2026, 12, 1, 10, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+        FraudCheck rule = (c, customerId, from, to, amount, when) ->
+                amount.compareTo(new BigDecimal("50.00")) > 0
+                        ? new FraudCheck.Verdict(true, 0.91)
+                        : new FraudCheck.Verdict(false, 0.02);
+        server = new AuthServer(auth, new ChatbotService(),
+                new TransactionService(this::open, clock, rule), 0);
+        server.start();
+
+        HttpResponse<String> allowed = post("/transactions/transfers", customerOneToken,
+                "{\"fromAccountId\":1,\"toRib\":\"345678901234567890123456\",\"amount\":20.00,\"label\":\"Loyer\"}");
+        assertEquals(201, allowed.statusCode());
+        assertEquals(new BigDecimal("80.00"), balance(1));
+        assertEquals(new BigDecimal("120.00"), balance(3));
+
+        HttpResponse<String> blocked = post("/transactions/transfers", customerOneToken,
+                "{\"fromAccountId\":1,\"toRib\":\"345678901234567890123456\",\"amount\":60.00,\"label\":\"Suspect\"}");
+        assertEquals(409, blocked.statusCode());
+        JsonObject body = json(blocked);
+        assertEquals("FRAUD_SUSPECTED", body.get("code").getAsString());
+        assertEquals(0.91, body.get("probability").getAsDouble(), 1e-6);
+        assertEquals(new BigDecimal("80.00"), balance(1));
+        assertEquals(new BigDecimal("120.00"), balance(3));
+        assertEquals(1, fraudAlertCount());
+    }
+
+    private int fraudAlertCount() throws SQLException {
+        try (Connection c = open();
+             Statement s = c.createStatement();
+             ResultSet r = s.executeQuery("SELECT COUNT(*) FROM fraud_alerts")) {
+            assertTrue(r.next());
+            return r.getInt(1);
         }
     }
 
