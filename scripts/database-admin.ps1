@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('configure','provision','grant-transactions','inspect','backup','restore')][string]$Action,
+    [ValidateSet('configure','provision','grant-transactions','menu-migrate','menu-grant','inspect','backup','restore')][string]$Action,
+    [switch]$UseLocalRoot,
     [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]{0,39}$')][string]$Database = 'bankdirect',
     [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]{0,39}$')][string]$LoginPath = 'smartbank-admin',
     [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]{0,31}$')][string]$AppUser = 'smartbank_app',
@@ -19,10 +20,13 @@ Set-StrictMode -Version Latest
 function Quote-Argument([string]$Value) {
     '"' + [regex]::Replace([regex]::Replace($Value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
 }
-function Invoke-MySql([string]$Sql, [string]$InputFile, [switch]$Sensitive) {
+function Invoke-MySql([string]$Sql, [string]$InputFile, [string]$TargetDatabase, [switch]$Sensitive) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $MySqlBin 'mysql.exe'
-    $arguments = @("--login-path=$LoginPath", '--host=127.0.0.1', "--port=$Port", '--protocol=TCP', '--connect-timeout=5',
+    if ($UseLocalRoot -and $LoginUser -ne 'root') { throw 'UseLocalRoot est reserve au compte root local.' }
+    $arguments = @()
+    if ($UseLocalRoot) { $arguments += '--user=root' } else { $arguments += "--login-path=$LoginPath" }
+    $arguments += @('--host=127.0.0.1', "--port=$Port", '--protocol=TCP', '--connect-timeout=5',
         '--default-character-set=utf8mb4', '--batch', '--raw', '--skip-column-names', '--binary-mode')
     if ($InputFile) { $arguments += "--database=$TargetDatabase" }
     $info.Arguments = ($arguments | ForEach-Object { Quote-Argument $_ }) -join ' '
@@ -102,6 +106,31 @@ SHOW GRANTS FOR '$AppUser'@'localhost';
         Invoke-MySql -Sql $sql -Sensitive
         Write-Output "Compte $AppUser cree. Utiliser ce mot de passe dans SMARTBANK_DB_PASSWORD, avec SMARTBANK_DB_USER=$AppUser."
     } finally { $plain = $null; $escaped = $null; $sql = $null; $secret.Dispose() }
+    return
+}
+
+if ($Action -eq 'menu-migrate') {
+    $schemaFile = Join-Path $PSScriptRoot '..\src\main\resources\sql\menu-schema.sql'
+    if (-not (Test-Path -LiteralPath $schemaFile)) { throw 'Schéma SQL Menu introuvable.' }
+    Invoke-MySql -InputFile $schemaFile -TargetDatabase $Database
+    Write-Output 'Tables Menu créées sans supprimer les données existantes.'
+    return
+}
+
+if ($Action -eq 'menu-grant') {
+    [void](Invoke-MySql "SELECT id FROM $Database.product_cards LIMIT 0; SELECT card_id FROM $Database.product_card_options LIMIT 0; SELECT card_id FROM $Database.product_card_limits LIMIT 0; SELECT id FROM $Database.product_opposition_requests LIMIT 0; SELECT id FROM $Database.product_checkbook_requests LIMIT 0;")
+    $sql = @"
+GRANT SELECT ON $Database.accounts TO '$AppUser'@'localhost';
+GRANT SELECT ON $Database.transactions TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON $Database.product_cards TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON $Database.product_card_options TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON $Database.product_card_limits TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT ON $Database.product_opposition_requests TO '$AppUser'@'localhost';
+GRANT SELECT, INSERT ON $Database.product_checkbook_requests TO '$AppUser'@'localhost';
+SHOW GRANTS FOR '$AppUser'@'localhost';
+"@
+    Invoke-MySql -Sql $sql
+    Write-Output "Droits Menu accordés à $AppUser sur les tables nécessaires uniquement."
     return
 }
 

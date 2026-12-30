@@ -22,6 +22,7 @@ public final class DatabaseSetup {
                 script(c,"/sql/schema.sql");
                 script(c,"/sql/seed.sql");
                 AuthSchema.migrate(c);
+                ProductsSchema.migrate(c);
                 try(PreparedStatement query=c.prepareStatement("SELECT password_hash FROM users WHERE username='karim'");ResultSet r=query.executeQuery()) {
                     if(r.next() && r.getString(1).startsWith("pbkdf2-sha256$")) {
                         System.out.println("Existing secured demo user preserved. Use password recovery to change its password.");return;
@@ -36,7 +37,7 @@ public final class DatabaseSetup {
                     }
                 }
                 System.out.println("Demo user karim ready. Temporary password comes from SMARTBANK_DEMO_PASSWORD; change required on first login.");
-            } else {AuthSchema.migrate(c);System.out.println("Additive authentication migration completed. Banking records preserved.");}
+            } else {AuthSchema.migrate(c);ProductsSchema.migrate(c);System.out.println("Additive authentication and customer Menu migrations completed. Banking records preserved.");}
         } catch(SQLException e) {
             System.err.println("Database setup failed (SQL state: "+e.getSQLState()+"). Check local SMARTBANK_DB_* configuration and database permissions.");
             System.exit(1);
